@@ -8,6 +8,8 @@ pub(crate) struct App {
     packets: VecDeque<CapturedPacket>,
     selected: Option<usize>,
     filter: PacketFilter,
+    filter_input: Option<String>,
+    buffered_packets: VecDeque<CapturedPacket>,
 }
 
 impl App {
@@ -16,6 +18,8 @@ impl App {
             packets: VecDeque::new(),
             selected: None,
             filter: PacketFilter::default(),
+            filter_input: None,
+            buffered_packets: VecDeque::new(),
         }
     }
 
@@ -24,6 +28,18 @@ impl App {
             return;
         }
 
+        if self.filter_input.is_some() {
+            if self.buffered_packets.len() == MAX_PACKETS {
+                self.buffered_packets.pop_front();
+            }
+            self.buffered_packets.push_back(packet);
+            return;
+        }
+
+        self.push_packet(packet);
+    }
+
+    fn push_packet(&mut self, packet: CapturedPacket) {
         let follow_tail = self
             .selected
             .map(|idx| idx + 1 == self.packets.len())
@@ -49,11 +65,47 @@ impl App {
         }
     }
 
+    fn flush_pending(&mut self) {
+        while let Some(packet) = self.buffered_packets.pop_front() {
+            if !self.filter.matches(&packet) {
+                continue;
+            }
+            self.push_packet(packet);
+        }
+    }
+
     pub(crate) fn handle_input(&mut self, event: InputEvent) -> bool {
         match event {
             InputEvent::Key(KeyEvent {
                 code, modifiers, ..
             }) => {
+                if let Some(input) = self.filter_input.as_mut() {
+                    match code {
+                        KeyCode::Esc => {
+                            self.filter_input = None;
+                            self.buffered_packets.clear();
+                        }
+                        KeyCode::Enter => {
+                            self.apply_filter_input();
+                            self.filter_input = None;
+                            self.clear_packets();
+                            self.flush_pending();
+                        }
+                        KeyCode::Backspace => {
+                            input.pop();
+                        }
+                        KeyCode::Char(ch)
+                            if !modifiers.contains(KeyModifiers::CONTROL)
+                                && ch.is_ascii_digit()
+                                && input.len() < 5 =>
+                        {
+                            input.push(ch);
+                        }
+                        _ => {}
+                    }
+                    return false;
+                }
+
                 if modifiers.contains(KeyModifiers::CONTROL)
                     && matches!(code, KeyCode::Char('c') | KeyCode::Char('C'))
                 {
@@ -62,6 +114,15 @@ impl App {
 
                 match code {
                     KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc => return true,
+                    KeyCode::Char('f') | KeyCode::Char('F') => {
+                        let current = self
+                            .filter
+                            .port()
+                            .map(|p| p.to_string())
+                            .unwrap_or_default();
+                        self.filter_input = Some(current);
+                        self.buffered_packets.clear();
+                    }
                     KeyCode::Up => self.select_prev(1),
                     KeyCode::Down => self.select_next(1),
                     KeyCode::PageUp => self.select_prev(10),
@@ -88,8 +149,16 @@ impl App {
         self.selected.and_then(|idx| self.packets.get(idx))
     }
 
-    pub(crate) fn filter_mut(&mut self) -> &mut PacketFilter {
-        &mut self.filter
+    pub(crate) fn filter_port(&self) -> Option<u16> {
+        self.filter.port()
+    }
+
+    pub(crate) fn filter_input(&self) -> Option<&str> {
+        self.filter_input.as_deref()
+    }
+
+    pub(crate) fn set_filter_port(&mut self, port: Option<u16>) {
+        self.filter.set_port(port);
     }
 
     pub(crate) fn summary_start(&self, capacity: usize) -> usize {
@@ -139,7 +208,13 @@ impl App {
         }
         self.selected = Some(self.packets.len() - 1);
     }
+
+    fn clear_packets(&mut self) {
+        self.packets.clear();
+        self.selected = None;
+    }
 }
+
 
 pub(crate) enum InputEvent {
     Key(KeyEvent),
@@ -162,6 +237,10 @@ impl PacketFilter {
         self.port = port;
     }
 
+    pub(crate) fn port(&self) -> Option<u16> {
+        self.port
+    }
+
     fn matches(&self, packet: &CapturedPacket) -> bool {
         if let Some(target) = self.port {
             if let Some((src, dst)) = SummaryPorts::from_summary(packet) {
@@ -171,6 +250,8 @@ impl PacketFilter {
             if let Some((src, dst)) = tcp_ports(&packet.raw) {
                 return src == target || dst == target;
             }
+
+            return false;
         }
 
         true
@@ -190,5 +271,20 @@ impl SummaryPorts {
         }
         let dst_port = parts.next()?.parse::<u16>().ok()?;
         Some((src_port, dst_port))
+    }
+}
+
+impl App {
+    fn apply_filter_input(&mut self) {
+        if let Some(input) = self.filter_input.as_ref() {
+            match input.trim() {
+                "" => self.filter.set_port(None),
+                digits => {
+                    if let Ok(port) = digits.parse::<u16>() {
+                        self.filter.set_port(Some(port));
+                    }
+                }
+            }
+        }
     }
 }

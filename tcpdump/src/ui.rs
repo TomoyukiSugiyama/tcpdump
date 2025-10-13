@@ -52,6 +52,16 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &App) {
 fn draw_summary(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let view_capacity = area.height.saturating_sub(3).max(1) as usize;
     let start = app.summary_start(view_capacity);
+    let mut title = String::from("Packets");
+    if let Some(input) = app.filter_input() {
+        if input.is_empty() {
+            title.push_str(" (filter: <clear>)");
+        } else {
+            title.push_str(&format!(" (filter: {}_)", input));
+        }
+    } else if let Some(port) = app.filter_port() {
+        title.push_str(&format!(" (port={})", port));
+    }
     let rows: Vec<Row> = app
         .packets()
         .iter()
@@ -96,7 +106,7 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, app: &App) {
         ],
     )
     .header(header)
-    .block(Block::default().borders(Borders::ALL).title("Packets"))
+    .block(Block::default().borders(Borders::ALL).title(title))
     .highlight_style(
         Style::default()
             .bg(Color::Cyan)

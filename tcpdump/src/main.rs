@@ -144,7 +144,7 @@ async fn run_app(
 ) -> Result<()> {
     let mut app = App::new();
     if let Some(port) = initial_port {
-        app.filter_mut().set_port(Some(port));
+        app.set_filter_port(Some(port));
     }
     let mut ctrl_c = Box::pin(signal::ctrl_c());
     let mut packets_closed = false;
