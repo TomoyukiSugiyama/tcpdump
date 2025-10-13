@@ -69,14 +69,14 @@ multipass transfer target/aarch64-unknown-linux-musl/release/tcpdump ubuntu-2404
 Invoke `tcpdump` with elevated privileges so it can load eBPF programs and capture events:
 
 ```shell
-multipass exec ubuntu-2404 -- bash -c 'sudo RUST_LOG=info ./tcpdump'
+multipass exec ubuntu-2404 -- bash -c 'sudo ./tcpdump'
 ```
 
 Or open an interactive shell and run it manually:
 
 ```shell
 multipass shell ubuntu-2404
-sudo RUST_LOG=info ./tcpdump
+sudo ./tcpdump
 ```
 
 While running, the program prints `Waiting for Ctrl-C...`. Press `Ctrl-C` (or one of the
