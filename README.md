@@ -7,6 +7,8 @@ payloads in real time, and presents them with scrolling, detail, and raw byte
 panes for richer inspection than the classic `tcpdump` CLI. Because it relies on
 eBPF, the program must run on Linux with root privileges.
 
+![tcpdump demo](docs/assets/tcpdump-demo.gif)
+
 ## Prerequisites
 
 1. stable rust toolchains: `rustup toolchain install stable`
@@ -88,10 +90,6 @@ exit keys below) to stop it.
 - `q`, `Q`, `Esc`, or `Ctrl-C`: Exit the program.
 - The middle pane shows metadata for the selected packet, and the bottom pane shows the
   corresponding raw bytes.
-
-### Demo
-
-![tcpdump demo](docs/images/tcpdump-demo.gif)
 
 ## License
 
