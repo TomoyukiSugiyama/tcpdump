@@ -150,7 +150,10 @@ pub(crate) fn describe_packet(bytes: &[u8]) -> Result<CapturedPacket, &'static s
 
     let flags = offset_reserved_flags & 0x01ff;
     let window = u16::from_be_bytes([tcp_bytes[14], tcp_bytes[15]]);
-    let payload_len = tcp_bytes.len().saturating_sub(data_offset);
+    let expected_segment_len = total_length.saturating_sub(ihl);
+    let captured_segment_len = tcp_bytes.len();
+    let effective_segment_len = captured_segment_len.min(expected_segment_len);
+    let payload_len = effective_segment_len.saturating_sub(data_offset);
 
     summary.info = format!(
         "{} -> {} seq={} ack={} flags=[{}] len={}",
