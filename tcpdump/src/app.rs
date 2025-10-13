@@ -1,17 +1,18 @@
 use crate::packets::CapturedPacket;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::collections::VecDeque;
 
 const MAX_PACKETS: usize = 512;
 
 pub(crate) struct App {
-    packets: Vec<CapturedPacket>,
+    packets: VecDeque<CapturedPacket>,
     selected: Option<usize>,
 }
 
 impl App {
     pub(crate) fn new() -> Self {
         Self {
-            packets: Vec::new(),
+            packets: VecDeque::new(),
             selected: None,
         }
     }
@@ -22,10 +23,10 @@ impl App {
             .map(|idx| idx + 1 == self.packets.len())
             .unwrap_or(true);
 
-        self.packets.push(packet);
+        self.packets.push_back(packet);
 
         if self.packets.len() > MAX_PACKETS {
-            self.packets.remove(0);
+            self.packets.pop_front();
             if let Some(idx) = self.selected {
                 self.selected = Some(idx.saturating_sub(1));
             }
@@ -69,7 +70,7 @@ impl App {
         false
     }
 
-    pub(crate) fn packets(&self) -> &[CapturedPacket] {
+    pub(crate) fn packets(&self) -> &VecDeque<CapturedPacket> {
         &self.packets
     }
 
