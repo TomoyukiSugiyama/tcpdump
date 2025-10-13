@@ -115,12 +115,7 @@ impl App {
                 match code {
                     KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc => return true,
                     KeyCode::Char('f') | KeyCode::Char('F') => {
-                        let current = self
-                            .filter
-                            .port()
-                            .map(|p| p.to_string())
-                            .unwrap_or_default();
-                        self.filter_input = Some(current);
+                        self.filter_input = Some(String::new());
                         self.buffered_packets.clear();
                     }
                     KeyCode::Up => self.select_prev(1),
