@@ -4,4 +4,4 @@ pub struct PacketEvent {
     pub data: [u8; 0],
 }
 
-pub const MAX_PAYLOAD_LEN: usize = 512;
+pub const MAX_PAYLOAD_LEN: usize = 2048;
