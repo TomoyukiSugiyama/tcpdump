@@ -29,8 +29,14 @@ cargo build --release
 This produces `target/aarch64-unknown-linux-musl/release/tcpdump`, a statically linked Linux ARM64 binary ready to copy to your target host. When executing on a Linux machine that satisfies the prerequisites, run:
 
 ```shell
-cargo run --release
+cargo run --release -- --iface <interface> [--port <tcp-port>]
 ```
+
+- `--iface/-i` (default `enp0s1`): network interface on which the XDP program is
+  attached. Pass whatever interface name is present on the target host, e.g.
+  `eth0`, `wlan0`, or `ens3`.
+- `--port`: optional TCP port filter. When set, only TCP packets whose source or
+  destination port matches the value are forwarded to the UI.
 
 Cargo build scripts take care of compiling the eBPF artifacts and embedding them into the final executable.
 
