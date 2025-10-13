@@ -93,12 +93,20 @@ exit keys below) to stop it.
 
 #### Interactive UI controls
 
-- `Up` / `Down`: Scroll the packet list by one row.
-- `PgUp` / `PgDn`: Scroll by ten rows.
-- `Home` / `End`: Jump to the first / last packet.
+The three panes (packets, details, raw bytes) are always visible. The one with a yellow
+border has keyboard focus.
+
+- `Tab` / `Right`: Move focus to the next pane.
+- `Shift-Tab` / `Left`: Move focus to the previous pane.
+- `1` / `2` / `3`: Jump focus directly to the packets, details, or raw panes.
+- `Up` / `Down`: With the packet pane focused, move the selection by one row; with the raw
+  pane focused, scroll the hexdump one line at a time.
+- `PgUp` / `PgDn`: Move the selection (packets) or scroll (raw pane) by ten lines.
+- `Home` / `End`: Jump to the first / last packet when packets are focused, or to the top /
+  bottom of the hexdump when raw bytes are focused.
 - `q`, `Q`, `Esc`, or `Ctrl-C`: Exit the program.
-- The middle pane shows metadata for the selected packet, and the bottom pane shows the
-  corresponding raw bytes.
+- The details pane shows decoded metadata for the selected packet, and the raw pane shows
+  the corresponding hexdump.
 
 ## License
 
