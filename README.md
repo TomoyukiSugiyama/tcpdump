@@ -37,6 +37,9 @@ cargo run --release -- --iface <interface> [--port <tcp-port>]
   `eth0`, `wlan0`, or `ens3`.
 - `--port`: optional TCP port filter. When set, only TCP packets whose source or
   destination port matches the value are forwarded to the UI.
+- While the UI is running, press `f` to edit the TCP port filter interactively.
+  Type digits to set a new port, press `Enter` to apply it (or leave empty to
+  clear the filter), and `Esc` to cancel.
 
 Cargo build scripts take care of compiling the eBPF artifacts and embedding them into the final executable.
 
