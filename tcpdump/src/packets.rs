@@ -116,7 +116,11 @@ pub(crate) fn describe_packet(bytes: &[u8]) -> Result<CapturedPacket, &'static s
             "id=0x{:04x} checksum=0x{:04x} ({})",
             ipv4.identification,
             ipv4.checksum,
-            if ipv4.checksum_valid { "valid" } else { "unknown" }
+            if ipv4.checksum_valid {
+                "valid"
+            } else {
+                "unknown"
+            }
         ),
     ));
 
@@ -392,9 +396,9 @@ fn yes_no(flag: bool) -> &'static str {
 }
 
 fn verify_ipv4_checksum(header: &[u8]) -> bool {
-    let mut sum = header
-        .chunks_exact(2)
-        .fold(0u32, |acc, chunk| acc + u16::from_be_bytes([chunk[0], chunk[1]]) as u32);
+    let mut sum = header.chunks_exact(2).fold(0u32, |acc, chunk| {
+        acc + u16::from_be_bytes([chunk[0], chunk[1]]) as u32
+    });
 
     if header.len() % 2 == 1 {
         sum += (header[header.len() - 1] as u32) << 8;

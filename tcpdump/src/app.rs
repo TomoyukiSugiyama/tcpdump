@@ -13,6 +13,8 @@ pub(crate) struct App {
     view: ViewTab,
     raw_scroll: usize,
     raw_view_height: usize,
+    detail_scroll: usize,
+    detail_view_height: usize,
 }
 
 impl App {
@@ -26,6 +28,8 @@ impl App {
             view: ViewTab::Packets,
             raw_scroll: 0,
             raw_view_height: 1,
+            detail_scroll: 0,
+            detail_view_height: 1,
         }
     }
 
@@ -161,8 +165,19 @@ impl App {
         self.view
     }
 
+    pub(crate) fn detail_scroll(&self) -> usize {
+        self.detail_scroll
+    }
+
     pub(crate) fn raw_scroll(&self) -> usize {
         self.raw_scroll
+    }
+
+    pub(crate) fn detail_line_count(&self) -> usize {
+        match self.current_packet() {
+            Some(packet) => packet.details.len(),
+            None => 0,
+        }
     }
 
     pub(crate) fn raw_line_count(&self) -> usize {
@@ -175,6 +190,14 @@ impl App {
                 }
             }
             None => 0,
+        }
+    }
+
+    pub(crate) fn set_detail_view_height(&mut self, height: usize) {
+        let height = height.max(1);
+        if self.detail_view_height != height {
+            self.detail_view_height = height;
+            self.ensure_detail_scroll_in_bounds();
         }
     }
 
@@ -329,6 +352,7 @@ impl App {
         if self.selected != selected {
             self.selected = selected;
             self.raw_scroll = 0;
+            self.detail_scroll = 0;
         }
     }
 
@@ -352,6 +376,8 @@ impl App {
     fn handle_up(&mut self) {
         if self.view == ViewTab::RawBytes {
             self.scroll_raw_up(1);
+        } else if self.view == ViewTab::Details {
+            self.scroll_detail_up(1);
         } else {
             self.select_prev(1);
         }
@@ -360,6 +386,8 @@ impl App {
     fn handle_down(&mut self) {
         if self.view == ViewTab::RawBytes {
             self.scroll_raw_down(1);
+        } else if self.view == ViewTab::Details {
+            self.scroll_detail_down(1);
         } else {
             self.select_next(1);
         }
@@ -368,6 +396,8 @@ impl App {
     fn handle_page_up(&mut self) {
         if self.view == ViewTab::RawBytes {
             self.scroll_raw_up(10);
+        } else if self.view == ViewTab::Details {
+            self.scroll_detail_up(10);
         } else {
             self.select_prev(10);
         }
@@ -376,6 +406,8 @@ impl App {
     fn handle_page_down(&mut self) {
         if self.view == ViewTab::RawBytes {
             self.scroll_raw_down(10);
+        } else if self.view == ViewTab::Details {
+            self.scroll_detail_down(10);
         } else {
             self.select_next(10);
         }
@@ -384,6 +416,8 @@ impl App {
     fn handle_home(&mut self) {
         if self.view == ViewTab::RawBytes {
             self.scroll_raw_to_top();
+        } else if self.view == ViewTab::Details {
+            self.scroll_detail_to_top();
         } else {
             self.select_first();
         }
@@ -392,6 +426,8 @@ impl App {
     fn handle_end(&mut self) {
         if self.view == ViewTab::RawBytes {
             self.scroll_raw_to_bottom();
+        } else if self.view == ViewTab::Details {
+            self.scroll_detail_to_bottom();
         } else {
             self.select_last();
         }
@@ -415,10 +451,35 @@ impl App {
         self.raw_scroll = self.max_raw_scroll();
     }
 
+    fn scroll_detail_up(&mut self, lines: usize) {
+        self.detail_scroll = self.detail_scroll.saturating_sub(lines);
+    }
+
+    fn scroll_detail_down(&mut self, lines: usize) {
+        let max = self.max_detail_scroll();
+        let next = self.detail_scroll.saturating_add(lines);
+        self.detail_scroll = next.min(max);
+    }
+
+    fn scroll_detail_to_top(&mut self) {
+        self.detail_scroll = 0;
+    }
+
+    fn scroll_detail_to_bottom(&mut self) {
+        self.detail_scroll = self.max_detail_scroll();
+    }
+
     fn ensure_raw_scroll_in_bounds(&mut self) {
         let max = self.max_raw_scroll();
         if self.raw_scroll > max {
             self.raw_scroll = max;
+        }
+    }
+
+    fn ensure_detail_scroll_in_bounds(&mut self) {
+        let max = self.max_detail_scroll();
+        if self.detail_scroll > max {
+            self.detail_scroll = max;
         }
     }
 
@@ -428,6 +489,15 @@ impl App {
             0
         } else {
             lines.saturating_sub(self.raw_view_height)
+        }
+    }
+
+    fn max_detail_scroll(&self) -> usize {
+        let lines = self.detail_line_count();
+        if lines == 0 {
+            0
+        } else {
+            lines.saturating_sub(self.detail_view_height)
         }
     }
 }

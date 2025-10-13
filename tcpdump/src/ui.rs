@@ -48,7 +48,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let view = app.view();
 
     draw_packets(frame, chunks[0], &*app, view == ViewTab::Packets);
-    draw_details(frame, chunks[1], &*app, view == ViewTab::Details);
+    draw_details(frame, chunks[1], app, view == ViewTab::Details);
     draw_raw(frame, chunks[2], app, view == ViewTab::RawBytes);
 }
 
@@ -137,7 +137,7 @@ fn draw_packets(frame: &mut Frame<'_>, area: Rect, app: &App, focused: bool) {
     frame.render_stateful_widget(table, area, &mut table_state);
 }
 
-fn draw_details(frame: &mut Frame<'_>, area: Rect, app: &App, focused: bool) {
+fn draw_details(frame: &mut Frame<'_>, area: Rect, app: &mut App, focused: bool) {
     let lines: Vec<Line> = match app.current_packet() {
         Some(packet) => packet
             .details
@@ -156,6 +156,9 @@ fn draw_details(frame: &mut Frame<'_>, area: Rect, app: &App, focused: bool) {
         None => vec![Line::from("Waiting for packets...")],
     };
 
+    let inner_height = area.height.saturating_sub(2) as usize;
+    app.set_detail_view_height(inner_height.max(1));
+
     let mut block = Block::default().borders(Borders::ALL).title("Details");
     if focused {
         block = block.border_style(
@@ -165,9 +168,12 @@ fn draw_details(frame: &mut Frame<'_>, area: Rect, app: &App, focused: bool) {
         );
     }
 
+    let scroll_y = app.detail_scroll().min(u16::MAX as usize) as u16;
+
     let paragraph = Paragraph::new(lines)
         .block(block)
-        .wrap(Wrap { trim: false });
+        .wrap(Wrap { trim: false })
+        .scroll((scroll_y, 0));
 
     frame.render_widget(paragraph, area);
 }
