@@ -83,10 +83,40 @@ pub(crate) fn describe_packet(bytes: &[u8]) -> Result<CapturedPacket, &'static s
     };
 
     details.push(DetailEntry::new(
-        "IPv4",
+        "IPv4 Src/Dst",
+        format!("{} -> {}", ipv4.src, ipv4.dst),
+    ));
+    let proto_label = match protocol_name(ipv4.protocol) {
+        Some(name) => format!("{} ({name})", ipv4.protocol),
+        None => ipv4.protocol.to_string(),
+    };
+    details.push(DetailEntry::new(
+        "IPv4 Header",
         format!(
-            "{} -> {} TTL={} TotalLen={}",
-            ipv4.src, ipv4.dst, ipv4.ttl, ipv4.total_length
+            "ttl={} proto={} hlen={} total_len={}",
+            ipv4.ttl, proto_label, ipv4.header_len, ipv4.total_length
+        ),
+    ));
+    details.push(DetailEntry::new(
+        "IPv4 TOS",
+        format!("dscp={} ecn={}", ipv4.dscp, ipv4.ecn),
+    ));
+    details.push(DetailEntry::new(
+        "IPv4 Flags",
+        format!(
+            "df={} mf={} offset={}",
+            yes_no(ipv4.dont_fragment),
+            yes_no(ipv4.more_fragments),
+            ipv4.fragment_offset
+        ),
+    ));
+    details.push(DetailEntry::new(
+        "IPv4 ID/Checksum",
+        format!(
+            "id=0x{:04x} checksum=0x{:04x} ({})",
+            ipv4.identification,
+            ipv4.checksum,
+            if ipv4.checksum_valid { "valid" } else { "unknown" }
         ),
     ));
 
@@ -115,19 +145,42 @@ pub(crate) fn describe_packet(bytes: &[u8]) -> Result<CapturedPacket, &'static s
     );
 
     details.push(DetailEntry::new(
-        "TCP",
+        "TCP Ports",
+        format!("{} -> {}", tcp.src_port, tcp.dst_port),
+    ));
+    details.push(DetailEntry::new(
+        "TCP Seq/Ack",
+        format!("seq={} ack={}", tcp.seq, tcp.ack),
+    ));
+    details.push(DetailEntry::new(
+        "TCP Header",
         format!(
-            "{} -> {} Seq={} Ack={} Window={} Header={} Payload={}",
-            tcp.src_port,
-            tcp.dst_port,
-            tcp.seq,
-            tcp.ack,
-            tcp.window,
-            tcp.data_offset,
-            tcp.payload_len
+            "hlen={} options={} window={} payload={}",
+            tcp.data_offset, tcp.options_len, tcp.window, tcp.payload_len
         ),
     ));
-    details.push(DetailEntry::new("Flags", TcpFlags(tcp.flags).to_string()));
+    details.push(DetailEntry::new(
+        "TCP Checksum",
+        format!(
+            "checksum=0x{:04x} ({}) urgent={} ({})",
+            tcp.checksum,
+            match tcp.checksum_valid {
+                Some(true) => "valid",
+                Some(false) => "invalid",
+                None => "unknown",
+            },
+            tcp.urgent_pointer,
+            if tcp.flags & 0x020 != 0 {
+                "URG set"
+            } else {
+                "URG clear"
+            }
+        ),
+    ));
+    details.push(DetailEntry::new(
+        "TCP Flags",
+        TcpFlags(tcp.flags).to_string(),
+    ));
 
     Ok(CapturedPacket {
         summary,
@@ -177,11 +230,19 @@ fn parse_ipv4(bytes: &[u8]) -> Result<(Ipv4Header, &[u8]), &'static str> {
         return Err("truncated IPv4 header");
     }
 
+    let tos = bytes[1];
     let total_length = u16::from_be_bytes([bytes[2], bytes[3]]) as usize;
+    let identification = u16::from_be_bytes([bytes[4], bytes[5]]);
+    let flags_fragment = u16::from_be_bytes([bytes[6], bytes[7]]);
+    let dont_fragment = flags_fragment & 0x4000 != 0;
+    let more_fragments = flags_fragment & 0x2000 != 0;
+    let fragment_offset = flags_fragment & 0x1fff;
     let ttl = bytes[8];
     let protocol = bytes[9];
+    let checksum = u16::from_be_bytes([bytes[10], bytes[11]]);
     let src = Ipv4Addr::new(bytes[12], bytes[13], bytes[14], bytes[15]);
     let dst = Ipv4Addr::new(bytes[16], bytes[17], bytes[18], bytes[19]);
+    let checksum_valid = verify_ipv4_checksum(&bytes[..header_len]);
 
     Ok((
         Ipv4Header {
@@ -191,6 +252,14 @@ fn parse_ipv4(bytes: &[u8]) -> Result<(Ipv4Header, &[u8]), &'static str> {
             protocol,
             header_len,
             total_length,
+            dscp: tos >> 2,
+            ecn: tos & 0x03,
+            dont_fragment,
+            more_fragments,
+            fragment_offset,
+            identification,
+            checksum,
+            checksum_valid,
         },
         &bytes[header_len..],
     ))
@@ -236,10 +305,18 @@ fn parse_tcp(bytes: &[u8], ipv4: &Ipv4Header) -> Result<TcpHeader, &'static str>
 
     let flags = offset_reserved_flags & 0x01ff;
     let window = u16::from_be_bytes([bytes[14], bytes[15]]);
+    let checksum = u16::from_be_bytes([bytes[16], bytes[17]]);
+    let urgent_pointer = u16::from_be_bytes([bytes[18], bytes[19]]);
     let expected_segment_len = ipv4.total_length.saturating_sub(ipv4.header_len);
     let captured_segment_len = bytes.len();
     let effective_segment_len = captured_segment_len.min(expected_segment_len);
     let payload_len = effective_segment_len.saturating_sub(data_offset);
+    let options_len = data_offset.saturating_sub(20);
+    let checksum_valid = if captured_segment_len < expected_segment_len {
+        None
+    } else {
+        Some(verify_tcp_checksum(ipv4, &bytes[..expected_segment_len]))
+    };
 
     Ok(TcpHeader {
         src_port,
@@ -250,6 +327,10 @@ fn parse_tcp(bytes: &[u8], ipv4: &Ipv4Header) -> Result<TcpHeader, &'static str>
         flags,
         window,
         payload_len,
+        options_len,
+        checksum,
+        urgent_pointer,
+        checksum_valid,
     })
 }
 
@@ -290,6 +371,69 @@ fn format_cached_time(ts: SystemTime) -> String {
     datetime.format("%H:%M:%S%.3f").to_string()
 }
 
+fn protocol_name(proto: u8) -> Option<&'static str> {
+    match proto {
+        1 => Some("ICMP"),
+        2 => Some("IGMP"),
+        6 => Some("TCP"),
+        17 => Some("UDP"),
+        41 => Some("IPv6"),
+        47 => Some("GRE"),
+        50 => Some("ESP"),
+        51 => Some("AH"),
+        58 => Some("ICMPv6"),
+        132 => Some("SCTP"),
+        _ => None,
+    }
+}
+
+fn yes_no(flag: bool) -> &'static str {
+    if flag { "yes" } else { "no" }
+}
+
+fn verify_ipv4_checksum(header: &[u8]) -> bool {
+    let mut sum = header
+        .chunks_exact(2)
+        .fold(0u32, |acc, chunk| acc + u16::from_be_bytes([chunk[0], chunk[1]]) as u32);
+
+    if header.len() % 2 == 1 {
+        sum += (header[header.len() - 1] as u32) << 8;
+    }
+
+    fold_checksum(sum) == 0xFFFF
+}
+
+fn verify_tcp_checksum(ipv4: &Ipv4Header, segment: &[u8]) -> bool {
+    let mut sum: u32 = 0;
+
+    let src = ipv4.src.octets();
+    let dst = ipv4.dst.octets();
+
+    sum += u16::from_be_bytes([src[0], src[1]]) as u32;
+    sum += u16::from_be_bytes([src[2], src[3]]) as u32;
+    sum += u16::from_be_bytes([dst[0], dst[1]]) as u32;
+    sum += u16::from_be_bytes([dst[2], dst[3]]) as u32;
+    sum += ipv4.protocol as u32;
+    sum += segment.len() as u32;
+
+    for chunk in segment.chunks_exact(2) {
+        sum += u16::from_be_bytes([chunk[0], chunk[1]]) as u32;
+    }
+
+    if segment.len() % 2 == 1 {
+        sum += (segment[segment.len() - 1] as u32) << 8;
+    }
+
+    fold_checksum(sum) == 0xFFFF
+}
+
+fn fold_checksum(mut sum: u32) -> u16 {
+    while (sum >> 16) != 0 {
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    }
+    sum as u16
+}
+
 #[derive(Clone, Copy)]
 struct MacAddr([u8; 6]);
 
@@ -317,6 +461,14 @@ struct Ipv4Header {
     protocol: u8,
     header_len: usize,
     total_length: usize,
+    dscp: u8,
+    ecn: u8,
+    dont_fragment: bool,
+    more_fragments: bool,
+    fragment_offset: u16,
+    identification: u16,
+    checksum: u16,
+    checksum_valid: bool,
 }
 
 struct TcpHeader {
@@ -328,6 +480,10 @@ struct TcpHeader {
     flags: u16,
     window: u16,
     payload_len: usize,
+    options_len: usize,
+    checksum: u16,
+    urgent_pointer: u16,
+    checksum_valid: Option<bool>,
 }
 
 struct TcpFlags(u16);

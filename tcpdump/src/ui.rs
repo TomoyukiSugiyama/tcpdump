@@ -143,9 +143,10 @@ fn draw_details(frame: &mut Frame<'_>, area: Rect, app: &App, focused: bool) {
             .details
             .iter()
             .map(|entry: &DetailEntry| {
+                let label = format!("{}:", entry.label);
                 Line::from(vec![
                     Span::styled(
-                        format!("{:<12}", entry.label),
+                        format!("{:<18}", label),
                         Style::default().add_modifier(Modifier::BOLD),
                     ),
                     Span::raw(entry.value.clone()),

@@ -455,5 +455,4 @@ impl ViewTab {
             ViewTab::RawBytes => ViewTab::Details,
         }
     }
-
 }
