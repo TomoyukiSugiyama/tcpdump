@@ -68,18 +68,14 @@ fn try_tcpdump(ctx: XdpContext) -> Result<u32, u32> {
     let data_end = ctx.data_end();
     let total_len = data_end - data;
 
-    let mut len = total_len as u32;
-    if len > MAX_PAYLOAD_LEN as u32 {
-        len = MAX_PAYLOAD_LEN as u32;
-    }
-
-    len &= MAX_PAYLOAD_LEN as u32;
+    let len = core::cmp::min(total_len, MAX_PAYLOAD_LEN);
 
     if len == 0 {
         return Ok(xdp_action::XDP_PASS);
     }
 
-    let len_usize = len as usize;
+    let len_usize = len;
+    let len_u32 = len as u32;
 
     if data + len_usize > data_end {
         return Ok(xdp_action::XDP_PASS);
@@ -90,8 +86,10 @@ fn try_tcpdump(ctx: XdpContext) -> Result<u32, u32> {
         let events = &mut *core::ptr::addr_of_mut!(EVENTS);
 
         if let Some(mut entry) = events.reserve_bytes(PACKET_EVENT_CAPACITY, 0) {
-            match load_packet(&ctx, len, &mut entry) {
-                Ok(()) => entry.submit(0),
+            match load_packet(&ctx, len_u32, &mut entry) {
+                Ok(()) => {
+                    entry.submit(0);
+                }
                 Err(_) => {
                     entry.discard(0);
                     return Err(xdp_action::XDP_ABORTED);
