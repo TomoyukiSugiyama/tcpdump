@@ -5,10 +5,10 @@ mod ui;
 
 use crate::app::{App, InputEvent};
 use crate::input::spawn_input_listener;
-use crate::packets::{describe_packet, CapturedPacket};
+use crate::packets::{CapturedPacket, describe_packet};
 use crate::ui::{draw, restore_terminal, setup_terminal};
 use anyhow::{Context as _, Result};
-use aya::maps::{ring_buf::RingBuf, MapData};
+use aya::maps::{MapData, ring_buf::RingBuf};
 use aya::programs::{Xdp, XdpFlags};
 use clap::Parser;
 use log::{debug, warn};
@@ -122,10 +122,7 @@ fn spawn_packet_reader(
                                 }
                             }
                             Err(err) => {
-                                warn!(
-                                    "failed to analyze packet (len={}): {err}",
-                                    payload.len()
-                                )
+                                warn!("failed to analyze packet (len={}): {err}", payload.len())
                             }
                         }
                     }

@@ -35,6 +35,108 @@ impl DetailEntry {
 }
 
 pub(crate) fn describe_packet(bytes: &[u8]) -> Result<CapturedPacket, &'static str> {
+    let frame_len = bytes.len();
+    let timestamp = SystemTime::now();
+    let cached_time = format_cached_time(timestamp);
+
+    let (ethernet, payload) = parse_ethernet(bytes)?;
+
+    let mut details = vec![
+        DetailEntry::new("Timestamp", cached_time.clone()),
+        DetailEntry::new("Frame", format!("{frame_len} bytes")),
+        DetailEntry::new(
+            "Ethernet",
+            format!(
+                "{} -> {} type=0x{:04x}",
+                MacAddr(ethernet.src_mac),
+                MacAddr(ethernet.dst_mac),
+                ethernet.ethertype
+            ),
+        ),
+    ];
+
+    let mut summary = SummaryRow {
+        source: MacAddr(ethernet.src_mac).to_string(),
+        destination: MacAddr(ethernet.dst_mac).to_string(),
+        protocol: format!("0x{:04x}", ethernet.ethertype),
+        length: frame_len,
+        info: format!("ethertype=0x{:04x}", ethernet.ethertype),
+        cached_time,
+    };
+
+    if ethernet.ethertype != 0x0800 {
+        return Ok(CapturedPacket {
+            summary,
+            details,
+            raw: bytes.to_vec(),
+        });
+    }
+
+    let (ipv4, transport) = parse_ipv4(payload)?;
+
+    summary.source = ipv4.src.to_string();
+    summary.destination = ipv4.dst.to_string();
+    summary.protocol = if ipv4.protocol == 6 {
+        "TCP".to_string()
+    } else {
+        format!("IPv4/{}", ipv4.protocol)
+    };
+
+    details.push(DetailEntry::new(
+        "IPv4",
+        format!(
+            "{} -> {} TTL={} TotalLen={}",
+            ipv4.src, ipv4.dst, ipv4.ttl, ipv4.total_length
+        ),
+    ));
+
+    if ipv4.protocol != 6 {
+        summary.info = format!(
+            "proto={} ttl={} total_len={}",
+            ipv4.protocol, ipv4.ttl, ipv4.total_length
+        );
+        return Ok(CapturedPacket {
+            summary,
+            details,
+            raw: bytes.to_vec(),
+        });
+    }
+
+    let tcp = parse_tcp(transport, &ipv4)?;
+
+    summary.info = format!(
+        "{} -> {} seq={} ack={} flags=[{}] len={}",
+        tcp.src_port,
+        tcp.dst_port,
+        tcp.seq,
+        tcp.ack,
+        TcpFlags(tcp.flags),
+        tcp.payload_len
+    );
+
+    details.push(DetailEntry::new(
+        "TCP",
+        format!(
+            "{} -> {} Seq={} Ack={} Window={} Header={} Payload={}",
+            tcp.src_port,
+            tcp.dst_port,
+            tcp.seq,
+            tcp.ack,
+            tcp.window,
+            tcp.data_offset,
+            tcp.payload_len
+        ),
+    ));
+    details.push(DetailEntry::new("Flags", TcpFlags(tcp.flags).to_string()));
+
+    Ok(CapturedPacket {
+        summary,
+        details,
+        raw: bytes.to_vec(),
+    })
+}
+
+fn parse_ethernet(bytes: &[u8]) -> Result<(EthernetHeader, &[u8]), &'static str> {
     const ETH_HEADER_LEN: usize = 14;
 
     if bytes.len() < ETH_HEADER_LEN {
@@ -46,138 +148,88 @@ pub(crate) fn describe_packet(bytes: &[u8]) -> Result<CapturedPacket, &'static s
     let mut src_mac = [0u8; 6];
     src_mac.copy_from_slice(&bytes[6..12]);
     let ethertype = u16::from_be_bytes([bytes[12], bytes[13]]);
-    let frame_len = bytes.len();
 
-    let timestamp = SystemTime::now();
-    let cached_time = format_cached_time(timestamp);
-    let mut details = vec![
-        DetailEntry::new("Timestamp", cached_time.clone()),
-        DetailEntry::new("Frame", format!("{frame_len} bytes")),
-        DetailEntry::new(
-            "Ethernet",
-            format!(
-                "{} -> {} type=0x{:04x}",
-                MacAddr(src_mac),
-                MacAddr(dst_mac),
-                ethertype
-            ),
-        ),
-    ];
+    Ok((
+        EthernetHeader {
+            src_mac,
+            dst_mac,
+            ethertype,
+        },
+        &bytes[ETH_HEADER_LEN..],
+    ))
+}
 
-    let mut summary = SummaryRow {
-        source: MacAddr(src_mac).to_string(),
-        destination: MacAddr(dst_mac).to_string(),
-        protocol: format!("0x{:04x}", ethertype),
-        length: frame_len,
-        info: format!("ethertype=0x{:04x}", ethertype),
-        cached_time,
-    };
-
-    if ethertype != 0x0800 {
-        return Ok(CapturedPacket {
-            summary,
-            details,
-            raw: bytes.to_vec(),
-        });
-    }
-
-    let ip_bytes = &bytes[ETH_HEADER_LEN..];
-    if ip_bytes.len() < 20 {
+fn parse_ipv4(bytes: &[u8]) -> Result<(Ipv4Header, &[u8]), &'static str> {
+    if bytes.len() < 20 {
         return Err("frame too short for IPv4 header");
     }
 
-    let version = ip_bytes[0] >> 4;
+    let version = bytes[0] >> 4;
     if version != 4 {
         return Err("unexpected IPv4 version");
     }
 
-    let ihl = (ip_bytes[0] & 0x0f) as usize * 4;
-    if ihl < 20 {
+    let header_len = (bytes[0] & 0x0f) as usize * 4;
+    if header_len < 20 {
         return Err("invalid IPv4 header length");
     }
-    if ip_bytes.len() < ihl {
+    if bytes.len() < header_len {
         return Err("truncated IPv4 header");
     }
 
-    let total_length = u16::from_be_bytes([ip_bytes[2], ip_bytes[3]]) as usize;
-    let ttl = ip_bytes[8];
-    let protocol = ip_bytes[9];
-    let src_ip = Ipv4Addr::new(ip_bytes[12], ip_bytes[13], ip_bytes[14], ip_bytes[15]);
-    let dst_ip = Ipv4Addr::new(ip_bytes[16], ip_bytes[17], ip_bytes[18], ip_bytes[19]);
+    let total_length = u16::from_be_bytes([bytes[2], bytes[3]]) as usize;
+    let ttl = bytes[8];
+    let protocol = bytes[9];
+    let src = Ipv4Addr::new(bytes[12], bytes[13], bytes[14], bytes[15]);
+    let dst = Ipv4Addr::new(bytes[16], bytes[17], bytes[18], bytes[19]);
 
-    summary.source = src_ip.to_string();
-    summary.destination = dst_ip.to_string();
-    summary.protocol = if protocol == 6 {
-        "TCP".to_string()
-    } else {
-        format!("IPv4/{protocol}")
-    };
+    Ok((
+        Ipv4Header {
+            src,
+            dst,
+            ttl,
+            protocol,
+            header_len,
+            total_length,
+        },
+        &bytes[header_len..],
+    ))
+}
 
-    details.push(DetailEntry::new(
-        "IPv4",
-        format!(
-            "{} -> {} TTL={} TotalLen={}",
-            src_ip, dst_ip, ttl, total_length
-        ),
-    ));
-
-    if protocol != 6 {
-        summary.info = format!("proto={} ttl={} total_len={}", protocol, ttl, total_length);
-        return Ok(CapturedPacket {
-            summary,
-            details,
-            raw: bytes.to_vec(),
-        });
-    }
-
-    let tcp_bytes = &ip_bytes[ihl..];
-    if tcp_bytes.len() < 20 {
+fn parse_tcp(bytes: &[u8], ipv4: &Ipv4Header) -> Result<TcpHeader, &'static str> {
+    if bytes.len() < 20 {
         return Err("frame too short for TCP header");
     }
 
-    let src_port = u16::from_be_bytes([tcp_bytes[0], tcp_bytes[1]]);
-    let dst_port = u16::from_be_bytes([tcp_bytes[2], tcp_bytes[3]]);
-    let seq = u32::from_be_bytes([tcp_bytes[4], tcp_bytes[5], tcp_bytes[6], tcp_bytes[7]]);
-    let ack = u32::from_be_bytes([tcp_bytes[8], tcp_bytes[9], tcp_bytes[10], tcp_bytes[11]]);
-    let offset_reserved_flags = u16::from_be_bytes([tcp_bytes[12], tcp_bytes[13]]);
+    let src_port = u16::from_be_bytes([bytes[0], bytes[1]]);
+    let dst_port = u16::from_be_bytes([bytes[2], bytes[3]]);
+    let seq = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    let ack = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+    let offset_reserved_flags = u16::from_be_bytes([bytes[12], bytes[13]]);
     let data_offset = ((offset_reserved_flags >> 12) & 0x0f) as usize * 4;
     if data_offset < 20 {
         return Err("invalid TCP header length");
     }
-    if tcp_bytes.len() < data_offset {
+    if bytes.len() < data_offset {
         return Err("truncated TCP header");
     }
 
     let flags = offset_reserved_flags & 0x01ff;
-    let window = u16::from_be_bytes([tcp_bytes[14], tcp_bytes[15]]);
-    let expected_segment_len = total_length.saturating_sub(ihl);
-    let captured_segment_len = tcp_bytes.len();
+    let window = u16::from_be_bytes([bytes[14], bytes[15]]);
+    let expected_segment_len = ipv4.total_length.saturating_sub(ipv4.header_len);
+    let captured_segment_len = bytes.len();
     let effective_segment_len = captured_segment_len.min(expected_segment_len);
     let payload_len = effective_segment_len.saturating_sub(data_offset);
 
-    summary.info = format!(
-        "{} -> {} seq={} ack={} flags=[{}] len={}",
+    Ok(TcpHeader {
         src_port,
         dst_port,
         seq,
         ack,
-        TcpFlags(flags),
-        payload_len
-    );
-
-    details.push(DetailEntry::new(
-        "TCP",
-        format!(
-            "{} -> {} Seq={} Ack={} Window={} Header={} Payload={}",
-            src_port, dst_port, seq, ack, window, data_offset, payload_len
-        ),
-    ));
-    details.push(DetailEntry::new("Flags", TcpFlags(flags).to_string()));
-
-    Ok(CapturedPacket {
-        summary,
-        details,
-        raw: bytes.to_vec(),
+        data_offset,
+        flags,
+        window,
+        payload_len,
     })
 }
 
@@ -230,6 +282,32 @@ impl fmt::Display for MacAddr {
             b[0], b[1], b[2], b[3], b[4], b[5]
         )
     }
+}
+
+struct EthernetHeader {
+    src_mac: [u8; 6],
+    dst_mac: [u8; 6],
+    ethertype: u16,
+}
+
+struct Ipv4Header {
+    src: Ipv4Addr,
+    dst: Ipv4Addr,
+    ttl: u8,
+    protocol: u8,
+    header_len: usize,
+    total_length: usize,
+}
+
+struct TcpHeader {
+    src_port: u16,
+    dst_port: u16,
+    seq: u32,
+    ack: u32,
+    data_offset: usize,
+    flags: u16,
+    window: u16,
+    payload_len: usize,
 }
 
 struct TcpFlags(u16);
