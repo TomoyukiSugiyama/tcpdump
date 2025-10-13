@@ -1,4 +1,4 @@
-use crate::packets::{tcp_ports, CapturedPacket};
+use crate::packets::{CapturedPacket, tcp_ports};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::VecDeque;
 
@@ -10,6 +10,9 @@ pub(crate) struct App {
     filter: PacketFilter,
     filter_input: Option<String>,
     buffered_packets: VecDeque<CapturedPacket>,
+    view: ViewTab,
+    raw_scroll: usize,
+    raw_view_height: usize,
 }
 
 impl App {
@@ -20,6 +23,9 @@ impl App {
             filter: PacketFilter::default(),
             filter_input: None,
             buffered_packets: VecDeque::new(),
+            view: ViewTab::Packets,
+            raw_scroll: 0,
+            raw_view_height: 1,
         }
     }
 
@@ -50,18 +56,20 @@ impl App {
         if self.packets.len() > MAX_PACKETS {
             self.packets.pop_front();
             if let Some(idx) = self.selected {
-                self.selected = Some(idx.saturating_sub(1));
+                self.set_selected(Some(idx.saturating_sub(1)));
             }
         }
 
         if self.packets.is_empty() {
-            self.selected = None;
+            self.set_selected(None);
         } else if follow_tail || self.selected.is_none() {
-            self.selected = Some(self.packets.len() - 1);
+            let new_idx = self.packets.len() - 1;
+            self.set_selected(Some(new_idx));
         } else if let Some(idx) = self.selected
             && idx >= self.packets.len()
         {
-            self.selected = Some(self.packets.len() - 1);
+            let new_idx = self.packets.len() - 1;
+            self.set_selected(Some(new_idx));
         }
     }
 
@@ -118,12 +126,17 @@ impl App {
                         self.filter_input = Some(String::new());
                         self.buffered_packets.clear();
                     }
-                    KeyCode::Up => self.select_prev(1),
-                    KeyCode::Down => self.select_next(1),
-                    KeyCode::PageUp => self.select_prev(10),
-                    KeyCode::PageDown => self.select_next(10),
-                    KeyCode::Home => self.select_first(),
-                    KeyCode::End => self.select_last(),
+                    KeyCode::Tab | KeyCode::Right => self.select_next_view(),
+                    KeyCode::BackTab | KeyCode::Left => self.select_prev_view(),
+                    KeyCode::Char('1') => self.set_view(ViewTab::Packets),
+                    KeyCode::Char('2') => self.set_view(ViewTab::Details),
+                    KeyCode::Char('3') => self.set_view(ViewTab::RawBytes),
+                    KeyCode::Up => self.handle_up(),
+                    KeyCode::Down => self.handle_down(),
+                    KeyCode::PageUp => self.handle_page_up(),
+                    KeyCode::PageDown => self.handle_page_down(),
+                    KeyCode::Home => self.handle_home(),
+                    KeyCode::End => self.handle_end(),
                     _ => {}
                 }
             }
@@ -142,6 +155,35 @@ impl App {
 
     pub(crate) fn current_packet(&self) -> Option<&CapturedPacket> {
         self.selected.and_then(|idx| self.packets.get(idx))
+    }
+
+    pub(crate) fn view(&self) -> ViewTab {
+        self.view
+    }
+
+    pub(crate) fn raw_scroll(&self) -> usize {
+        self.raw_scroll
+    }
+
+    pub(crate) fn raw_line_count(&self) -> usize {
+        match self.current_packet() {
+            Some(packet) => {
+                if packet.raw.is_empty() {
+                    1
+                } else {
+                    (packet.raw.len() + 15) / 16
+                }
+            }
+            None => 0,
+        }
+    }
+
+    pub(crate) fn set_raw_view_height(&mut self, height: usize) {
+        let height = height.max(1);
+        if self.raw_view_height != height {
+            self.raw_view_height = height;
+            self.ensure_raw_scroll_in_bounds();
+        }
     }
 
     pub(crate) fn filter_port(&self) -> Option<u16> {
@@ -176,7 +218,7 @@ impl App {
         }
         let current = self.selected.unwrap_or(0);
         let new = current.saturating_sub(count);
-        self.selected = Some(new);
+        self.set_selected(Some(new));
     }
 
     fn select_next(&mut self, count: usize) {
@@ -187,29 +229,29 @@ impl App {
             .selected
             .unwrap_or_else(|| self.packets.len().saturating_sub(1));
         let new = (current + count).min(self.packets.len().saturating_sub(1));
-        self.selected = Some(new);
+        self.set_selected(Some(new));
     }
 
     fn select_first(&mut self) {
         if self.packets.is_empty() {
             return;
         }
-        self.selected = Some(0);
+        self.set_selected(Some(0));
     }
 
     fn select_last(&mut self) {
         if self.packets.is_empty() {
             return;
         }
-        self.selected = Some(self.packets.len() - 1);
+        let new_idx = self.packets.len() - 1;
+        self.set_selected(Some(new_idx));
     }
 
     fn clear_packets(&mut self) {
         self.packets.clear();
-        self.selected = None;
+        self.set_selected(None);
     }
 }
-
 
 pub(crate) enum InputEvent {
     Key(KeyEvent),
@@ -282,4 +324,136 @@ impl App {
             }
         }
     }
+
+    fn set_selected(&mut self, selected: Option<usize>) {
+        if self.selected != selected {
+            self.selected = selected;
+            self.raw_scroll = 0;
+        }
+    }
+
+    fn select_next_view(&mut self) {
+        self.view = self.view.next();
+        self.ensure_raw_scroll_in_bounds();
+    }
+
+    fn select_prev_view(&mut self) {
+        self.view = self.view.prev();
+        self.ensure_raw_scroll_in_bounds();
+    }
+
+    fn set_view(&mut self, view: ViewTab) {
+        if self.view != view {
+            self.view = view;
+            self.ensure_raw_scroll_in_bounds();
+        }
+    }
+
+    fn handle_up(&mut self) {
+        if self.view == ViewTab::RawBytes {
+            self.scroll_raw_up(1);
+        } else {
+            self.select_prev(1);
+        }
+    }
+
+    fn handle_down(&mut self) {
+        if self.view == ViewTab::RawBytes {
+            self.scroll_raw_down(1);
+        } else {
+            self.select_next(1);
+        }
+    }
+
+    fn handle_page_up(&mut self) {
+        if self.view == ViewTab::RawBytes {
+            self.scroll_raw_up(10);
+        } else {
+            self.select_prev(10);
+        }
+    }
+
+    fn handle_page_down(&mut self) {
+        if self.view == ViewTab::RawBytes {
+            self.scroll_raw_down(10);
+        } else {
+            self.select_next(10);
+        }
+    }
+
+    fn handle_home(&mut self) {
+        if self.view == ViewTab::RawBytes {
+            self.scroll_raw_to_top();
+        } else {
+            self.select_first();
+        }
+    }
+
+    fn handle_end(&mut self) {
+        if self.view == ViewTab::RawBytes {
+            self.scroll_raw_to_bottom();
+        } else {
+            self.select_last();
+        }
+    }
+
+    fn scroll_raw_up(&mut self, lines: usize) {
+        self.raw_scroll = self.raw_scroll.saturating_sub(lines);
+    }
+
+    fn scroll_raw_down(&mut self, lines: usize) {
+        let max = self.max_raw_scroll();
+        let next = self.raw_scroll.saturating_add(lines);
+        self.raw_scroll = next.min(max);
+    }
+
+    fn scroll_raw_to_top(&mut self) {
+        self.raw_scroll = 0;
+    }
+
+    fn scroll_raw_to_bottom(&mut self) {
+        self.raw_scroll = self.max_raw_scroll();
+    }
+
+    fn ensure_raw_scroll_in_bounds(&mut self) {
+        let max = self.max_raw_scroll();
+        if self.raw_scroll > max {
+            self.raw_scroll = max;
+        }
+    }
+
+    fn max_raw_scroll(&self) -> usize {
+        let lines = self.raw_line_count();
+        if lines == 0 {
+            0
+        } else {
+            lines.saturating_sub(self.raw_view_height)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ViewTab {
+    Packets,
+    Details,
+    RawBytes,
+}
+
+impl ViewTab {
+    fn next(self) -> Self {
+        match self {
+            ViewTab::Packets => ViewTab::Details,
+            ViewTab::Details => ViewTab::RawBytes,
+            ViewTab::RawBytes => ViewTab::Packets,
+        }
+    }
+
+    fn prev(self) -> Self {
+        match self {
+            ViewTab::Packets => ViewTab::RawBytes,
+            ViewTab::Details => ViewTab::Packets,
+            ViewTab::RawBytes => ViewTab::Details,
+        }
+    }
+
 }

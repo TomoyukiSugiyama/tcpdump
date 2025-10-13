@@ -151,7 +151,7 @@ async fn run_app(
     let mut input_closed = false;
 
     loop {
-        terminal.draw(|frame| draw(frame, &app))?;
+        terminal.draw(|frame| draw(frame, &mut app))?;
 
         if packets_closed && input_closed {
             break;

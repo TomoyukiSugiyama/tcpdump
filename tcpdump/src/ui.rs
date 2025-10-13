@@ -1,12 +1,13 @@
-use crate::app::App;
+use crate::app::{App, ViewTab};
 use crate::packets::{DetailEntry, SummaryRow, format_hexdump};
 use anyhow::Result;
 use ratatui::{
     Frame, Terminal,
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout, Rect},
+    prelude::Line,
     style::{Color, Modifier, Style},
-    text::{Line, Span},
+    text::Span,
     widgets::{Block, Borders, Cell as TuiCell, Paragraph, Row, Table, TableState, Wrap},
 };
 use std::io::Stdout;
@@ -34,7 +35,7 @@ pub(crate) fn restore_terminal(terminal: &mut CrosstermTerminal) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn draw(frame: &mut Frame<'_>, app: &App) {
+pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -44,12 +45,14 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &App) {
         ])
         .split(frame.size());
 
-    draw_summary(frame, chunks[0], app);
-    draw_details(frame, chunks[1], app);
-    draw_payload(frame, chunks[2], app);
+    let view = app.view();
+
+    draw_packets(frame, chunks[0], &*app, view == ViewTab::Packets);
+    draw_details(frame, chunks[1], &*app, view == ViewTab::Details);
+    draw_raw(frame, chunks[2], app, view == ViewTab::RawBytes);
 }
 
-fn draw_summary(frame: &mut Frame<'_>, area: Rect, app: &App) {
+fn draw_packets(frame: &mut Frame<'_>, area: Rect, app: &App, focused: bool) {
     let view_capacity = area.height.saturating_sub(3).max(1) as usize;
     let start = app.summary_start(view_capacity);
     let mut title = String::from("Packets");
@@ -94,6 +97,15 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, app: &App) {
         TuiCell::from("Info"),
     ]);
 
+    let mut block = Block::default().borders(Borders::ALL).title(title);
+    if focused {
+        block = block.border_style(
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        );
+    }
+
     let table = Table::new(
         rows,
         [
@@ -106,7 +118,7 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, app: &App) {
         ],
     )
     .header(header)
-    .block(Block::default().borders(Borders::ALL).title(title))
+    .block(block)
     .highlight_style(
         Style::default()
             .bg(Color::Cyan)
@@ -125,7 +137,7 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, app: &App) {
     frame.render_stateful_widget(table, area, &mut table_state);
 }
 
-fn draw_details(frame: &mut Frame<'_>, area: Rect, app: &App) {
+fn draw_details(frame: &mut Frame<'_>, area: Rect, app: &App, focused: bool) {
     let lines: Vec<Line> = match app.current_packet() {
         Some(packet) => packet
             .details
@@ -143,22 +155,46 @@ fn draw_details(frame: &mut Frame<'_>, area: Rect, app: &App) {
         None => vec![Line::from("Waiting for packets...")],
     };
 
+    let mut block = Block::default().borders(Borders::ALL).title("Details");
+    if focused {
+        block = block.border_style(
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        );
+    }
+
     let paragraph = Paragraph::new(lines)
-        .block(Block::default().borders(Borders::ALL).title("Details"))
+        .block(block)
         .wrap(Wrap { trim: false });
 
     frame.render_widget(paragraph, area);
 }
 
-fn draw_payload(frame: &mut Frame<'_>, area: Rect, app: &App) {
+fn draw_raw(frame: &mut Frame<'_>, area: Rect, app: &mut App, focused: bool) {
     let dump = match app.current_packet() {
         Some(packet) => format_hexdump(&packet.raw),
-        None => String::new(),
+        None => String::from(""),
     };
 
+    let inner_height = area.height.saturating_sub(2) as usize;
+    app.set_raw_view_height(inner_height.max(1));
+
+    let scroll_y = app.raw_scroll().min(u16::MAX as usize) as u16;
+
+    let mut block = Block::default().borders(Borders::ALL).title("Raw Bytes");
+    if focused {
+        block = block.border_style(
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        );
+    }
+
     let paragraph = Paragraph::new(dump)
-        .block(Block::default().borders(Borders::ALL).title("Raw Bytes"))
-        .wrap(Wrap { trim: false });
+        .block(block)
+        .wrap(Wrap { trim: false })
+        .scroll((scroll_y, 0));
 
     frame.render_widget(paragraph, area);
 }
