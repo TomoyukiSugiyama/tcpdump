@@ -196,6 +196,26 @@ fn parse_ipv4(bytes: &[u8]) -> Result<(Ipv4Header, &[u8]), &'static str> {
     ))
 }
 
+pub(crate) fn tcp_ports(bytes: &[u8]) -> Option<(u16, u16)> {
+    let (ethernet, payload) = parse_ethernet(bytes).ok()?;
+    if ethernet.ethertype != 0x0800 {
+        return None;
+    }
+
+    let (ipv4, transport) = parse_ipv4(payload).ok()?;
+    if ipv4.protocol != 6 {
+        return None;
+    }
+
+    if transport.len() < 4 {
+        return None;
+    }
+
+    let src_port = u16::from_be_bytes([transport[0], transport[1]]);
+    let dst_port = u16::from_be_bytes([transport[2], transport[3]]);
+    Some((src_port, dst_port))
+}
+
 fn parse_tcp(bytes: &[u8], ipv4: &Ipv4Header) -> Result<TcpHeader, &'static str> {
     if bytes.len() < 20 {
         return Err("frame too short for TCP header");

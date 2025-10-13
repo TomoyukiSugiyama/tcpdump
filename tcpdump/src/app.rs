@@ -1,4 +1,4 @@
-use crate::packets::CapturedPacket;
+use crate::packets::{tcp_ports, CapturedPacket};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::VecDeque;
 
@@ -7,6 +7,7 @@ const MAX_PACKETS: usize = 512;
 pub(crate) struct App {
     packets: VecDeque<CapturedPacket>,
     selected: Option<usize>,
+    filter: PacketFilter,
 }
 
 impl App {
@@ -14,10 +15,15 @@ impl App {
         Self {
             packets: VecDeque::new(),
             selected: None,
+            filter: PacketFilter::default(),
         }
     }
 
     pub(crate) fn on_packet(&mut self, packet: CapturedPacket) {
+        if !self.filter.matches(&packet) {
+            return;
+        }
+
         let follow_tail = self
             .selected
             .map(|idx| idx + 1 == self.packets.len())
@@ -82,6 +88,10 @@ impl App {
         self.selected.and_then(|idx| self.packets.get(idx))
     }
 
+    pub(crate) fn filter_mut(&mut self) -> &mut PacketFilter {
+        &mut self.filter
+    }
+
     pub(crate) fn summary_start(&self, capacity: usize) -> usize {
         if self.packets.len() <= capacity {
             return 0;
@@ -134,4 +144,51 @@ impl App {
 pub(crate) enum InputEvent {
     Key(KeyEvent),
     Resize,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PacketFilter {
+    port: Option<u16>,
+}
+
+impl Default for PacketFilter {
+    fn default() -> Self {
+        Self { port: None }
+    }
+}
+
+impl PacketFilter {
+    pub(crate) fn set_port(&mut self, port: Option<u16>) {
+        self.port = port;
+    }
+
+    fn matches(&self, packet: &CapturedPacket) -> bool {
+        if let Some(target) = self.port {
+            if let Some((src, dst)) = SummaryPorts::from_summary(packet) {
+                return src == target || dst == target;
+            }
+
+            if let Some((src, dst)) = tcp_ports(&packet.raw) {
+                return src == target || dst == target;
+            }
+        }
+
+        true
+    }
+}
+
+struct SummaryPorts;
+
+impl SummaryPorts {
+    fn from_summary(packet: &CapturedPacket) -> Option<(u16, u16)> {
+        let summary = &packet.summary.info;
+        let mut parts = summary.split_whitespace();
+        let src_port = parts.next()?.parse::<u16>().ok()?;
+        let arrow = parts.next()?;
+        if arrow != "->" {
+            return None;
+        }
+        let dst_port = parts.next()?.parse::<u16>().ok()?;
+        Some((src_port, dst_port))
+    }
 }

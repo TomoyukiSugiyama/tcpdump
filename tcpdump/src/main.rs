@@ -19,6 +19,9 @@ use tokio::{signal, sync::mpsc, task};
 struct Opt {
     #[clap(short, long, default_value = "enp0s1")]
     iface: String,
+
+    #[clap(long)]
+    port: Option<u16>,
 }
 
 #[tokio::main]
@@ -38,7 +41,7 @@ async fn main() -> Result<()> {
     let ring_buf_map = ebpf.take_map("EVENTS").context("EVENTS map not found")?;
     let ring_buf = RingBuf::try_from(ring_buf_map)?;
 
-    let Opt { iface } = opt;
+    let Opt { iface, port } = opt;
     let program: &mut Xdp = ebpf.program_mut("tcpdump").unwrap().try_into()?;
     program.load()?;
     program.attach(&iface, XdpFlags::default()).context(
@@ -55,7 +58,7 @@ async fn main() -> Result<()> {
 
     let mut terminal = setup_terminal()?;
     let input_rx = spawn_input_listener();
-    let app_result = run_app(&mut terminal, packet_rx, input_rx).await;
+    let app_result = run_app(&mut terminal, packet_rx, input_rx, port).await;
     restore_terminal(&mut terminal)?;
 
     reader_handle.abort();
@@ -137,8 +140,12 @@ async fn run_app(
     terminal: &mut ui::CrosstermTerminal,
     mut packet_rx: mpsc::Receiver<CapturedPacket>,
     mut input_rx: mpsc::UnboundedReceiver<InputEvent>,
+    initial_port: Option<u16>,
 ) -> Result<()> {
     let mut app = App::new();
+    if let Some(port) = initial_port {
+        app.filter_mut().set_port(Some(port));
+    }
     let mut ctrl_c = Box::pin(signal::ctrl_c());
     let mut packets_closed = false;
     let mut input_closed = false;
