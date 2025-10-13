@@ -11,36 +11,36 @@ eBPF, the program must run on Linux with root privileges.
 
 1. stable rust toolchains: `rustup toolchain install stable`
 1. nightly rust toolchains: `rustup toolchain install nightly --component rust-src`
-1. (if cross-compiling) rustup target: `rustup target add ${ARCH}-unknown-linux-musl`
+1. rustup target: `rustup target add aarch64-unknown-linux-musl`
 1. (if cross-compiling) LLVM: (e.g.) `brew install llvm` (on macOS)
 1. (if cross-compiling) C toolchain: (e.g.) [`brew install filosottile/musl-cross/musl-cross`](https://github.com/FiloSottile/homebrew-musl-cross) (on macOS)
 1. bpf-linker: `cargo install bpf-linker` (`--no-default-features` on macOS)
 
 ## Build & Run
 
-Use `cargo build`, `cargo check`, etc. as normal. Run your program with:
+The repository includes `.cargo/config.toml`, which pins the default target to `aarch64-unknown-linux-musl` and selects the appropriate musl linker. Build the release binary with:
+
+```shell
+cargo build --release
+```
+
+This produces `target/aarch64-unknown-linux-musl/release/tcpdump`, a statically linked Linux ARM64 binary ready to copy to your target host. When executing on a Linux machine that satisfies the prerequisites, run:
 
 ```shell
 cargo run --release
 ```
 
-Cargo build scripts are used to automatically build the eBPF correctly and include it in the
-program.
+Cargo build scripts take care of compiling the eBPF artifacts and embedding them into the final executable.
 
 ## Cross-compiling on macOS
 
-Cross compilation should work on both Intel and Apple Silicon Macs.
+Cross compilation works on both Intel and Apple Silicon Macs. Because the default target is already `aarch64-unknown-linux-musl`, the standard `cargo build --release` command is sufficient. To build for another architecture, override the target explicitly, for example:
 
 ```shell
-CC=${ARCH}-linux-musl-gcc cargo build --package tcpdump --release \
-  --target=${ARCH}-unknown-linux-musl \
-  --config=target.${ARCH}-unknown-linux-musl.linker=\"${ARCH}-linux-musl-gcc\"
+cargo build --release --target x86_64-unknown-linux-gnu
 ```
-The cross-compiled program `target/${ARCH}-unknown-linux-musl/release/tcpdump` can be
-copied to a Linux server or VM and run there.
 
-For example, replacing `${ARCH}` with `aarch64` produces a statically linked Linux ARM64
-binary (`target/aarch64-unknown-linux-musl/release/tcpdump`) from macOS.
+The resulting artifact can be copied to a Linux server or VM and run there.
 
 ### Create an Ubuntu VM with Multipass
 
